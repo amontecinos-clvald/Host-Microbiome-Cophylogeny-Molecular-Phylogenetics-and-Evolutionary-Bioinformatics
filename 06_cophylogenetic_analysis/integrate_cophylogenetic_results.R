@@ -1,503 +1,727 @@
 
 # ============================================================
-# PACo: Procrustean Approach to Cophylogeny
-# Reusable and reproducible cophylogenetic analysis module
+# ParaFit-PACo integration
+# Reproducible integration of cophylogenetic results
 # ============================================================
 
-run_paco <- function(
-    host_tree,
-    symbiont_tree,
-    association_matrix,
-    output_dir = "outputs/paco",
-    nperm = 9999L,
-    seed = 2026L,
-    correction = "lingoes",
-    method = "r0",
-    symmetric = FALSE,
-    jackknife = TRUE
+integrate_cophylogenetic_results <- function(
+    parafit,
+    paco,
+    output_dir = "outputs/cophylogeny_integrated",
+    tolerance = 1e-8
 ) {
-  
+
   # --------------------------------------------------------
-  # 1. Dependency and parameter validation
+  # 1. Import results
   # --------------------------------------------------------
-  
-  packages <- c("ape", "paco", "vegan")
-  
-  for (pkg in packages) {
-    if (!requireNamespace(pkg, quietly = TRUE)) {
-      stop("Required package: ", pkg)
-    }
-  }
-  
-  stopifnot(
-    is.numeric(nperm),
-    length(nperm) == 1L,
-    is.finite(nperm),
-    nperm >= 1,
-    nperm == floor(nperm),
-    nperm <= .Machine$integer.max,
-    
-    is.numeric(seed),
-    length(seed) == 1L,
-    is.finite(seed),
-    seed >= 0,
-    seed == floor(seed),
-    seed <= .Machine$integer.max,
-    
-    is.logical(symmetric),
-    length(symmetric) == 1L,
-    !is.na(symmetric),
-    
-    is.logical(jackknife),
-    length(jackknife) == 1L,
-    !is.na(jackknife),
-    
-    is.character(method),
-    length(method) == 1L,
-    !is.na(method),
-    nzchar(method)
-  )
-  
-  correction <- match.arg(
-    correction,
-    c("lingoes", "cailliez", "none")
-  )
-  
-  nperm <- as.integer(nperm)
-  seed <- as.integer(seed)
-  
-  # --------------------------------------------------------
-  # 2. Import and validate phylogenetic trees
-  # --------------------------------------------------------
-  
-  import_tree <- function(x) {
-    
+
+  import_result <- function(x) {
+
     if (is.character(x) && length(x) == 1L) {
-      x <- ape::read.tree(x)
+      x <- readRDS(x)
     }
-    
-    if (!inherits(x, "phylo")) {
-      stop("Expected a phylo object or Newick file.")
+
+    if (!is.list(x)) {
+      stop("Expected a result list or RDS file.")
     }
-    
-    if (
-      is.null(x$edge.length) ||
-      any(!is.finite(x$edge.length)) ||
-      any(x$edge.length < 0)
-    ) {
-      stop("Invalid phylogenetic branch lengths.")
+
+    required <- c(
+      "global",
+      "links",
+      "validation",
+      "provenance",
+      "association_matrix",
+      "host_distances",
+      "symbiont_distances"
+    )
+
+    if (!all(required %in% names(x))) {
+      stop("Missing required result components.")
     }
-    
-    if (
-      length(x$tip.label) < 3L ||
-      anyNA(x$tip.label) ||
-      any(!nzchar(x$tip.label)) ||
-      anyDuplicated(x$tip.label)
-    ) {
-      stop("Invalid or duplicated tree tip labels.")
-    }
-    
+
     x
   }
-  
-  host_tree <- import_tree(host_tree)
-  symbiont_tree <- import_tree(symbiont_tree)
-  
-  # --------------------------------------------------------
-  # 3. Import and validate association matrix
-  # --------------------------------------------------------
-  
-  if (
-    is.character(association_matrix) &&
-    length(association_matrix) == 1L
-  ) {
-    
-    association_matrix <- read.csv(
-      association_matrix,
-      row.names = 1,
-      check.names = FALSE
-    )
-  }
-  
-  A <- as.matrix(association_matrix)
-  
-  if (!is.numeric(A) && !is.logical(A)) {
-    stop("Association matrix must be numeric or logical.")
-  }
-  
-  if (anyNA(A) || !all(A %in% c(0, 1))) {
-    stop("Association matrix must be binary.")
-  }
-  
-  storage.mode(A) <- "integer"
-  
-  if (
-    is.null(rownames(A)) ||
-    is.null(colnames(A)) ||
-    anyNA(rownames(A)) ||
-    anyNA(colnames(A)) ||
-    any(!nzchar(rownames(A))) ||
-    any(!nzchar(colnames(A))) ||
-    anyDuplicated(rownames(A)) ||
-    anyDuplicated(colnames(A))
-  ) {
-    stop("Invalid association identifiers.")
-  }
-  
-  if (
-    any(rowSums(A) == 0) ||
-    any(colSums(A) == 0)
-  ) {
-    stop("Association matrix contains empty rows or columns.")
-  }
-  
-  if (!setequal(rownames(A), host_tree$tip.label)) {
-    stop("Host identifiers do not match tree tips.")
-  }
-  
-  if (!setequal(colnames(A), symbiont_tree$tip.label)) {
-    stop("Symbiont identifiers do not match tree tips.")
-  }
-  
-  # --------------------------------------------------------
-  # 4. Compute phylogenetic distances
-  # --------------------------------------------------------
-  
-  H <- stats::cophenetic(host_tree)
-  P <- stats::cophenetic(symbiont_tree)
-  
-  H <- H[
-    rownames(A),
-    rownames(A),
-    drop = FALSE
-  ]
-  
-  P <- P[
-    colnames(A),
-    colnames(A),
-    drop = FALSE
-  ]
-  
-  validate_distance <- function(D) {
-    
-    stopifnot(
-      all(is.finite(D)),
-      all(D >= 0),
-      isSymmetric(unname(D)),
-      all(diag(D) == 0),
-      any(D > 0)
-    )
-    
-    invisible(TRUE)
-  }
-  
-  validate_distance(H)
-  validate_distance(P)
-  
-  # --------------------------------------------------------
-  # 5. Prepare PACo data and principal coordinates
-  # --------------------------------------------------------
-  
-  D <- paco::prepare_paco_data(
-    H = H,
-    P = P,
-    HP = A
-  )
-  
-  D <- paco::add_pcoord(
-    D,
-    correction = correction
-  )
-  
-  # --------------------------------------------------------
-  # 6. Global permutation-based inference
-  # --------------------------------------------------------
-  
-  set.seed(seed)
-  
-  D <- paco::PACo(
-    D,
-    nperm = nperm,
-    seed = seed,
-    method = method,
-    symmetric = symmetric,
-    proc.warnings = FALSE
-  )
-  
-  # --------------------------------------------------------
-  # 7. Reconstruct individual association identifiers
-  # --------------------------------------------------------
-  
-  host_ids <- rownames(D$H_PCo)
-  symbiont_ids <- rownames(D$P_PCo)
-  
+
   stopifnot(
-    !is.null(host_ids),
-    !is.null(symbiont_ids),
-    length(host_ids) == length(symbiont_ids)
+    is.numeric(tolerance),
+    length(tolerance) == 1L,
+    is.finite(tolerance),
+    tolerance > 0
   )
-  
-  link_keys <- paste(
-    host_ids,
-    symbiont_ids,
-    sep = "-"
-  )
-  
-  ij <- which(A == 1, arr.ind = TRUE)
-  
-  expected_keys <- paste(
-    rownames(A)[ij[, 1]],
-    colnames(A)[ij[, 2]],
-    sep = "-"
-  )
-  
-  stopifnot(
-    length(link_keys) == sum(A),
-    !anyDuplicated(link_keys),
-    !anyDuplicated(expected_keys),
-    setequal(link_keys, expected_keys)
-  )
-  
-  # --------------------------------------------------------
-  # 8. Individual Procrustes residuals
-  # --------------------------------------------------------
-  
-  link_residuals <- stats::residuals(D$proc)
-  
-  stopifnot(
-    length(link_residuals) == length(link_keys),
-    identical(names(link_residuals), host_ids),
-    all(is.finite(link_residuals))
-  )
-  
-  links <- data.frame(
-    Host_ID = host_ids,
-    Symbiont_ID = symbiont_ids,
-    Link_ID = link_keys,
-    PACo_residual = unname(link_residuals),
-    PACo_squared_residual = unname(link_residuals^2),
-    stringsAsFactors = FALSE
-  )
-  
-  # --------------------------------------------------------
-  # 9. Optional jackknife analysis
-  # --------------------------------------------------------
-  
-  if (jackknife) {
-    
-    D <- paco::paco_links(
-      D,
-      .parallel = FALSE,
-      proc.warnings = FALSE
-    )
-    
-    stopifnot(
-      inherits(D, "paco"),
-      is.numeric(D$jackknife),
-      length(D$jackknife) == sum(A),
-      !is.null(names(D$jackknife)),
-      !anyDuplicated(names(D$jackknife)),
-      setequal(names(D$jackknife), link_keys),
-      all(is.finite(D$jackknife))
-    )
-    
-    links$PACo_jackknife <- unname(
-      D$jackknife[link_keys]
-    )
-    
-  } else {
-    
-    links$PACo_jackknife <- NA_real_
-  }
-  
-  # --------------------------------------------------------
-  # 10. Global results
-  # --------------------------------------------------------
-  
-  global_results <- data.frame(
-    Hosts = nrow(A),
-    Symbionts = ncol(A),
-    Associations = sum(A),
-    Connectance = sum(A) / length(A),
-    PACo_m2 = D$gof$ss,
-    P_value_package = D$gof$p,
-    Permutations = nperm,
-    Seed = seed,
-    Correction = correction,
-    Null_model = method,
-    Symmetric = symmetric,
-    Jackknife = jackknife
-  )
-  
-  # --------------------------------------------------------
-  # 11. Automated output validation
-  # --------------------------------------------------------
-  
+
+  pf <- import_result(parafit)
+  pc <- import_result(paco)
+
   equivalent <- function(a, b) {
-    
+
     isTRUE(
       all.equal(
-        unname(a),
-        unname(b),
-        tolerance = 1e-8
+        a,
+        b,
+        tolerance = tolerance
       )
     )
   }
-  
+
+  # --------------------------------------------------------
+  # 2. Validate input structures
+  # --------------------------------------------------------
+
+  pf_required <- c(
+    "Host_ID",
+    "Symbiont_ID",
+    "F1.stat",
+    "F2.stat",
+    "p.F1",
+    "p.F2",
+    "pF1_BH",
+    "pF2_BH",
+    "F1_significant_BH",
+    "F2_significant_BH"
+  )
+
+  pc_required <- c(
+    "Host_ID",
+    "Symbiont_ID",
+    "PACo_residual",
+    "PACo_squared_residual",
+    "PACo_jackknife"
+  )
+
+  stopifnot(
+    all(pf_required %in% names(pf$links)),
+    all(pc_required %in% names(pc$links)),
+    nrow(pf$global) == 1L,
+    nrow(pc$global) == 1L,
+    length(pf$validation$Passed) > 0L,
+    length(pc$validation$Passed) > 0L,
+    isTRUE(all(pf$validation$Passed)),
+    isTRUE(all(pc$validation$Passed))
+  )
+
+  # --------------------------------------------------------
+  # 3. Validate association matrices
+  # --------------------------------------------------------
+
+  A <- pf$association_matrix
+  B <- pc$association_matrix
+
+  validate_matrix <- function(M) {
+
+    stopifnot(
+      is.matrix(M),
+      !is.null(rownames(M)),
+      !is.null(colnames(M)),
+      !anyNA(rownames(M)),
+      !anyNA(colnames(M)),
+      !anyDuplicated(rownames(M)),
+      !anyDuplicated(colnames(M)),
+      all(nzchar(rownames(M))),
+      all(nzchar(colnames(M))),
+      !anyNA(M),
+      all(M %in% c(0, 1)),
+      all(rowSums(M) > 0),
+      all(colSums(M) > 0)
+    )
+  }
+
+  validate_matrix(A)
+  validate_matrix(B)
+
+  stopifnot(
+    setequal(rownames(A), rownames(B)),
+    setequal(colnames(A), colnames(B))
+  )
+
+  B <- B[
+    rownames(A),
+    colnames(A),
+    drop = FALSE
+  ]
+
+  stopifnot(equivalent(A, B))
+
+  # --------------------------------------------------------
+  # 4. Validate phylogenetic distances
+  # --------------------------------------------------------
+
+  align_distance <- function(D, ids) {
+
+    stopifnot(
+      is.matrix(D),
+      !anyDuplicated(rownames(D)),
+      !anyDuplicated(colnames(D)),
+      setequal(rownames(D), ids),
+      setequal(colnames(D), ids),
+      all(is.finite(D)),
+      all(D >= 0)
+    )
+
+    D <- D[ids, ids, drop = FALSE]
+
+    stopifnot(
+      isSymmetric(unname(D)),
+      all(diag(D) == 0)
+    )
+
+    D
+  }
+
+  H_pf <- align_distance(
+    pf$host_distances,
+    rownames(A)
+  )
+
+  H_pc <- align_distance(
+    pc$host_distances,
+    rownames(A)
+  )
+
+  P_pf <- align_distance(
+    pf$symbiont_distances,
+    colnames(A)
+  )
+
+  P_pc <- align_distance(
+    pc$symbiont_distances,
+    colnames(A)
+  )
+
+  stopifnot(
+    equivalent(H_pf, H_pc),
+    equivalent(P_pf, P_pc),
+    identical(
+      pf$provenance$correction,
+      pc$provenance$correction
+    )
+  )
+
+  # --------------------------------------------------------
+  # 5. Construct unambiguous association keys
+  # --------------------------------------------------------
+
+  make_keys <- function(host, symbiont) {
+
+    host <- as.character(host)
+    symbiont <- as.character(symbiont)
+
+    stopifnot(
+      length(host) == length(symbiont),
+      !anyNA(host),
+      !anyNA(symbiont),
+      all(nzchar(host)),
+      all(nzchar(symbiont))
+    )
+
+    paste0(
+      nchar(host, type = "bytes"),
+      ":",
+      host,
+      nchar(symbiont, type = "bytes"),
+      ":",
+      symbiont
+    )
+  }
+
+  pf_keys <- make_keys(
+    pf$links$Host_ID,
+    pf$links$Symbiont_ID
+  )
+
+  pc_keys <- make_keys(
+    pc$links$Host_ID,
+    pc$links$Symbiont_ID
+  )
+
+  ij <- which(A == 1, arr.ind = TRUE)
+
+  expected_keys <- make_keys(
+    rownames(A)[ij[, 1]],
+    colnames(A)[ij[, 2]]
+  )
+
+  stopifnot(
+    !anyDuplicated(pf_keys),
+    !anyDuplicated(pc_keys),
+    !anyDuplicated(expected_keys),
+    length(pf_keys) == sum(A),
+    length(pc_keys) == sum(A),
+    setequal(pf_keys, expected_keys),
+    setequal(pc_keys, expected_keys)
+  )
+
+  # --------------------------------------------------------
+  # 6. Align results by association identity
+  # --------------------------------------------------------
+
+  pf_idx <- match(expected_keys, pf_keys)
+  pc_idx <- match(expected_keys, pc_keys)
+
+  stopifnot(
+    !anyNA(pf_idx),
+    !anyNA(pc_idx)
+  )
+
+  pf_links <- pf$links[
+    pf_idx,
+    pf_required,
+    drop = FALSE
+  ]
+
+  pc_links <- pc$links[
+    pc_idx,
+    pc_required,
+    drop = FALSE
+  ]
+
+  stopifnot(
+    identical(
+      as.character(pf_links$Host_ID),
+      as.character(pc_links$Host_ID)
+    ),
+    identical(
+      as.character(pf_links$Symbiont_ID),
+      as.character(pc_links$Symbiont_ID)
+    )
+  )
+
+  # --------------------------------------------------------
+  # 7. Integrate link-level results
+  # --------------------------------------------------------
+
+  links <- data.frame(
+
+    Host_ID = pf_links$Host_ID,
+
+    Symbiont_ID = pf_links$Symbiont_ID,
+
+    Association_ID = expected_keys,
+
+    ParaFit_F1 = pf_links$F1.stat,
+
+    ParaFit_F2 = pf_links$F2.stat,
+
+    ParaFit_pF1 = pf_links$p.F1,
+
+    ParaFit_pF2 = pf_links$p.F2,
+
+    ParaFit_pF1_BH = pf_links$pF1_BH,
+
+    ParaFit_pF2_BH = pf_links$pF2_BH,
+
+    ParaFit_F1_significant_BH =
+      pf_links$F1_significant_BH,
+
+    ParaFit_F2_significant_BH =
+      pf_links$F2_significant_BH,
+
+    PACo_residual =
+      pc_links$PACo_residual,
+
+    PACo_squared_residual =
+      pc_links$PACo_squared_residual,
+
+    PACo_jackknife =
+      pc_links$PACo_jackknife,
+
+    stringsAsFactors = FALSE
+  )
+
+  # --------------------------------------------------------
+  # 8. Validate numerical results
+  # --------------------------------------------------------
+
+  valid_p <- function(p) {
+
+    is.numeric(p) &&
+      all(is.finite(p)) &&
+      all(p >= 0 & p <= 1)
+  }
+
+  stopifnot(
+    all(is.finite(links$ParaFit_F1)),
+    all(is.finite(links$ParaFit_F2)),
+    valid_p(links$ParaFit_pF1),
+    valid_p(links$ParaFit_pF2),
+    valid_p(links$ParaFit_pF1_BH),
+    valid_p(links$ParaFit_pF2_BH),
+    all(is.finite(links$PACo_residual)),
+    all(links$PACo_residual >= 0),
+    all(is.finite(links$PACo_squared_residual)),
+    all(links$PACo_squared_residual >= 0),
+    is.logical(links$ParaFit_F1_significant_BH),
+    is.logical(links$ParaFit_F2_significant_BH),
+    !anyNA(links$ParaFit_F1_significant_BH),
+    !anyNA(links$ParaFit_F2_significant_BH),
+    equivalent(
+      links$PACo_residual^2,
+      links$PACo_squared_residual
+    )
+  )
+
+  # --------------------------------------------------------
+  # 9. Descriptive PACo contributions
+  # --------------------------------------------------------
+
+  total_squared_residual <- sum(
+    links$PACo_squared_residual
+  )
+
+  stopifnot(
+    equivalent(
+      total_squared_residual,
+      pc$global$PACo_m2
+    )
+  )
+
+  links$PACo_contribution_percent <-
+    if (total_squared_residual > 0) {
+
+      100 *
+        links$PACo_squared_residual /
+        total_squared_residual
+
+    } else {
+
+      rep(NA_real_, nrow(links))
+    }
+
+  links$PACo_residual_rank <- rank(
+    links$PACo_residual,
+    ties.method = "average"
+  )
+
+  # --------------------------------------------------------
+  # 10. Preserve global results separately
+  # --------------------------------------------------------
+
+  global <- data.frame(
+
+    Method = c("ParaFit", "PACo"),
+
+    Statistic_name = c(
+      "ParaFitGlobal",
+      "PACo_m2"
+    ),
+
+    Statistic = c(
+      pf$global$ParaFitGlobal,
+      pc$global$PACo_m2
+    ),
+
+    P_value_package = c(
+      pf$global$P_value,
+      pc$global$P_value_package
+    ),
+
+    Permutations = c(
+      pf$global$Permutations,
+      pc$global$Permutations
+    ),
+
+    Seed = c(
+      pf$global$Seed,
+      pc$global$Seed
+    ),
+
+    Correction = c(
+      pf$global$Correction,
+      pc$global$Correction
+    ),
+
+    Hosts = nrow(A),
+
+    Symbionts = ncol(A),
+
+    Associations = sum(A),
+
+    stringsAsFactors = FALSE
+  )
+
+  # --------------------------------------------------------
+  # 11. Descriptive summary
+  # --------------------------------------------------------
+
+  summary_results <- data.frame(
+
+    Hosts = nrow(A),
+
+    Symbionts = ncol(A),
+
+    Associations = sum(A),
+
+    Connectance = sum(A) / length(A),
+
+    F1_significant_BH = sum(
+      links$ParaFit_F1_significant_BH
+    ),
+
+    F2_significant_BH = sum(
+      links$ParaFit_F2_significant_BH
+    ),
+
+    Median_PACo_residual = median(
+      links$PACo_residual
+    ),
+
+    Maximum_PACo_residual = max(
+      links$PACo_residual
+    ),
+
+    Jackknife_available = all(
+      is.finite(links$PACo_jackknife)
+    )
+  )
+
+  # --------------------------------------------------------
+  # 12. Automated validation
+  # --------------------------------------------------------
+
   checks <- c(
-    
-    Global_statistic_valid =
-      length(D$gof$ss) == 1L &&
-      is.finite(D$gof$ss) &&
-      D$gof$ss >= 0,
-    
-    Global_p_valid =
-      length(D$gof$p) == 1L &&
-      is.finite(D$gof$p) &&
-      D$gof$p >= 0 &&
-      D$gof$p <= 1,
-    
+
+    ParaFit_internal_validation =
+      isTRUE(all(pf$validation$Passed)),
+
+    PACo_internal_validation =
+      isTRUE(all(pc$validation$Passed)),
+
+    Association_matrix =
+      equivalent(A, B),
+
+    Host_distances =
+      equivalent(H_pf, H_pc),
+
+    Symbiont_distances =
+      equivalent(P_pf, P_pc),
+
+    Correction_match =
+      identical(
+        pf$provenance$correction,
+        pc$provenance$correction
+      ),
+
     Association_count =
       nrow(links) == sum(A),
-    
+
     Association_identity =
-      setequal(links$Link_ID, expected_keys),
-    
+      setequal(
+        links$Association_ID,
+        expected_keys
+      ),
+
     Unique_associations =
-      !anyDuplicated(links$Link_ID),
-    
-    Residuals_finite =
-      all(is.finite(links$PACo_residual)),
-    
-    Residuals_nonnegative =
-      all(links$PACo_residual >= 0),
-    
-    Residual_sum_of_squares =
+      !anyDuplicated(links$Association_ID),
+
+    ParaFit_F1_preserved =
+      equivalent(
+        links$ParaFit_F1,
+        pf$links$F1.stat[pf_idx]
+      ),
+
+    ParaFit_F2_preserved =
+      equivalent(
+        links$ParaFit_F2,
+        pf$links$F2.stat[pf_idx]
+      ),
+
+    ParaFit_p_values_preserved =
+      equivalent(
+        links$ParaFit_pF1,
+        pf$links$p.F1[pf_idx]
+      ) &&
+      equivalent(
+        links$ParaFit_pF2,
+        pf$links$p.F2[pf_idx]
+      ),
+
+    BH_values_preserved =
+      equivalent(
+        links$ParaFit_pF1_BH,
+        pf$links$pF1_BH[pf_idx]
+      ) &&
+      equivalent(
+        links$ParaFit_pF2_BH,
+        pf$links$pF2_BH[pf_idx]
+      ),
+
+    BH_flags_preserved =
+      identical(
+        links$ParaFit_F1_significant_BH,
+        pf$links$F1_significant_BH[pf_idx]
+      ) &&
+      identical(
+        links$ParaFit_F2_significant_BH,
+        pf$links$F2_significant_BH[pf_idx]
+      ),
+
+    PACo_residuals_preserved =
+      equivalent(
+        links$PACo_residual,
+        pc$links$PACo_residual[pc_idx]
+      ),
+
+    PACo_jackknife_preserved =
+      equivalent(
+        links$PACo_jackknife,
+        pc$links$PACo_jackknife[pc_idx]
+      ),
+
+    PACo_jackknife_valid =
+      all(is.finite(links$PACo_jackknife)) ||
+      all(is.na(links$PACo_jackknife)),
+
+    PACo_sum_of_squares =
       equivalent(
         sum(links$PACo_squared_residual),
-        D$gof$ss
+        pc$global$PACo_m2
       ),
-    
-    Correction_match =
-      identical(D$correction, correction),
-    
-    Null_model_match =
-      identical(D$method, method),
-    
-    Symmetric_match =
-      identical(D$symmetric, symmetric),
-    
-    Jackknife_valid =
-      if (jackknife) {
-        all(is.finite(links$PACo_jackknife))
+
+    Contribution_total =
+      if (total_squared_residual > 0) {
+
+        equivalent(
+          sum(
+            links$PACo_contribution_percent
+          ),
+          100
+        )
+
       } else {
-        all(is.na(links$PACo_jackknife))
-      }
+
+        all(is.na(
+          links$PACo_contribution_percent
+        ))
+      },
+
+    Global_p_values_valid =
+      valid_p(global$P_value_package),
+
+    Global_statistics_valid =
+      length(global$Statistic) == 2L &&
+      all(is.finite(global$Statistic))
   )
-  
+
   validation <- data.frame(
     Check = names(checks),
     Passed = unname(checks)
   )
-  
+
   if (!isTRUE(all(checks))) {
-    
+
     print(validation, row.names = FALSE)
-    
-    stop("PACo output validation failed.")
+
+    stop("Cophylogenetic integration failed.")
   }
-  
+
   # --------------------------------------------------------
-  # 12. Computational provenance
+  # 13. Computational provenance
   # --------------------------------------------------------
-  
+
   provenance <- list(
-    seed = seed,
-    nperm = nperm,
-    correction = correction,
-    method = method,
-    symmetric = symmetric,
-    jackknife = jackknife,
-    p_value_definition = "Native PACo package output",
-    residual_definition = "Euclidean Procrustes residual",
-    ape_version = as.character(
-      utils::packageVersion("ape")
-    ),
-    paco_version = as.character(
-      utils::packageVersion("paco")
-    ),
-    vegan_version = as.character(
-      utils::packageVersion("vegan")
-    ),
-    R_version = R.version.string,
-    RNG_kind = RNGkind()
+
+    integration_method =
+      "One-to-one association matching",
+
+    key_definition =
+      "Length-prefixed host and symbiont identifiers",
+
+    numerical_tolerance = tolerance,
+
+    p_value_combination = "None",
+
+    multiple_testing =
+      "Original ParaFit BH results preserved",
+
+    PACo_contribution =
+      "Percentage of total squared residual",
+
+    interpretation =
+      "Complementary, non-independent evidence",
+
+    parafit = pf$provenance,
+
+    paco = pc$provenance,
+
+    R_version = R.version.string
   )
-  
+
   result <- list(
-    global = global_results,
+    global = global,
     links = links,
+    summary = summary_results,
     validation = validation,
     provenance = provenance,
-    fit = D,
     association_matrix = A,
-    host_distances = H,
-    symbiont_distances = P
+    host_distances = H_pf,
+    symbiont_distances = P_pf
   )
-  
+
   # --------------------------------------------------------
-  # 13. Export results
+  # 14. Export integrated results
   # --------------------------------------------------------
-  
+
   dir.create(
     output_dir,
     recursive = TRUE,
     showWarnings = FALSE
   )
-  
+
   write.csv(
-    global_results,
-    file.path(output_dir, "paco_global.csv"),
+    global,
+    file.path(output_dir, "integrated_global.csv"),
     row.names = FALSE
   )
-  
+
   write.csv(
     links,
-    file.path(output_dir, "paco_links.csv"),
+    file.path(output_dir, "integrated_links.csv"),
     row.names = FALSE
   )
-  
+
+  write.csv(
+    summary_results,
+    file.path(output_dir, "integrated_summary.csv"),
+    row.names = FALSE
+  )
+
   write.csv(
     validation,
-    file.path(output_dir, "paco_validation.csv"),
+    file.path(output_dir, "integration_validation.csv"),
     row.names = FALSE
   )
-  
+
   saveRDS(
     result,
-    file.path(output_dir, "paco_results.rds")
+    file.path(output_dir, "integrated_results.rds")
   )
-  
+
   writeLines(
     capture.output(sessionInfo()),
     file.path(output_dir, "session_info.txt")
   )
-  
+
   writeLines(
     capture.output(dput(provenance)),
     file.path(output_dir, "analysis_parameters.txt")
   )
-  
+
   # --------------------------------------------------------
-  # 14. Final report
+  # 15. Final report
   # --------------------------------------------------------
-  
-  cat("\n=== PACO ANALYSIS ===\n\n")
-  
-  print(global_results, row.names = FALSE)
-  
-  cat("\nValidation checks:", length(checks), "\n")
+
+  cat("\n=== PARAFIT-PACO INTEGRATION ===\n\n")
+
+  print(global, row.names = FALSE)
+
+  cat("\nDescriptive summary:\n")
+
+  print(summary_results, row.names = FALSE)
+
+  cat("\nAssociations:", nrow(links), "\n")
+  cat("Validation checks:", length(checks), "\n")
   cat("Passed:", sum(checks), "\n")
+  cat("Failed:", sum(!checks), "\n")
   cat("FINAL STATUS: PASSED\n")
-  
+
   invisible(result)
 }

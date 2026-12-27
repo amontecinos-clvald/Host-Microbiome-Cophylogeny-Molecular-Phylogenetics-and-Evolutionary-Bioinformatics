@@ -1,0 +1,12 @@
+"Check","Passed"
+"Global_statistic_valid",TRUE
+"Global_p_valid",TRUE
+"Association_count",TRUE
+"Association_identity",TRUE
+"Unique_associations",TRUE
+"F1_statistics_valid",TRUE
+"F2_statistics_valid",TRUE
+"F1_p_valid",TRUE
+"F2_p_valid",TRUE
+"F1_BH_valid",TRUE
+"F2_BH_valid",TRUE

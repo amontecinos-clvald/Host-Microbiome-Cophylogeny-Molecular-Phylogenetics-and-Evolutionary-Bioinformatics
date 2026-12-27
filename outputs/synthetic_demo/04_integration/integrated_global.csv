@@ -1,0 +1,3 @@
+"Method","Statistic_name","Statistic","P_value_package","Permutations","Seed","Correction","Hosts","Symbionts","Associations"
+"ParaFit","ParaFitGlobal",3534.90756621004,0.199,999,2026,"lingoes",15,20,69
+"PACo","PACo_m2",519.340823145044,0.334334334334334,999,2026,"lingoes",15,20,69

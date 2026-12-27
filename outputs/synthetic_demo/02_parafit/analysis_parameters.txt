@@ -1,0 +1,5 @@
+list(seed = 2026L, nperm = 999L, correction = "lingoes", alpha = 0.05, 
+    adjustment = "BH", adjustment_scope = "Within analysis, separately F1/F2", 
+    ape_version = "5.8.1", R_version = "R version 4.5.1 (2025-06-13 ucrt)", 
+    RNG_kind = c("Mersenne-Twister", "Inversion", "Rejection"
+    ))

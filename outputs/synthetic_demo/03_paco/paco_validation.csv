@@ -1,0 +1,13 @@
+"Check","Passed"
+"Global_statistic_valid",TRUE
+"Global_p_valid",TRUE
+"Association_count",TRUE
+"Association_identity",TRUE
+"Unique_associations",TRUE
+"Residuals_finite",TRUE
+"Residuals_nonnegative",TRUE
+"Residual_sum_of_squares",TRUE
+"Correction_match",TRUE
+"Null_model_match",TRUE
+"Symmetric_match",TRUE
+"Jackknife_valid",TRUE

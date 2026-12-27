@@ -1,0 +1,16 @@
+list(integration_method = "One-to-one association matching", 
+    key_definition = "Length-prefixed host and symbiont identifiers", 
+    numerical_tolerance = 1e-08, p_value_combination = "None", 
+    multiple_testing = "Original ParaFit BH results preserved", 
+    PACo_contribution = "Percentage of total squared residual", 
+    interpretation = "Complementary, non-independent evidence", 
+    parafit = list(seed = 2026L, nperm = 999L, correction = "lingoes", 
+        alpha = 0.05, adjustment = "BH", adjustment_scope = "Within analysis, separately F1/F2", 
+        ape_version = "5.8.1", R_version = "R version 4.5.1 (2025-06-13 ucrt)", 
+        RNG_kind = c("Mersenne-Twister", "Inversion", "Rejection"
+        )), paco = list(seed = 2026L, nperm = 999L, correction = "lingoes", 
+        method = "r0", symmetric = FALSE, jackknife = TRUE, p_value_definition = "Native PACo package output", 
+        residual_definition = "Euclidean Procrustes residual", 
+        ape_version = "5.8.1", paco_version = "0.5.0", vegan_version = "2.7.2", 
+        R_version = "R version 4.5.1 (2025-06-13 ucrt)", RNG_kind = c("Mersenne-Twister", 
+        "Inversion", "Rejection")), R_version = "R version 4.5.1 (2025-06-13 ucrt)")

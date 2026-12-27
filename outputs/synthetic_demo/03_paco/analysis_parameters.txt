@@ -1,0 +1,6 @@
+list(seed = 2026L, nperm = 999L, correction = "lingoes", method = "r0", 
+    symmetric = FALSE, jackknife = TRUE, p_value_definition = "Native PACo package output", 
+    residual_definition = "Euclidean Procrustes residual", ape_version = "5.8.1", 
+    paco_version = "0.5.0", vegan_version = "2.7.2", R_version = "R version 4.5.1 (2025-06-13 ucrt)", 
+    RNG_kind = c("Mersenne-Twister", "Inversion", "Rejection"
+    ))
